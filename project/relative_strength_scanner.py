@@ -114,10 +114,7 @@ class RelativeStrengthScanner(SimpleStrategyScanner):
         for rank, item in enumerate(ranked[: self.strongest_count], start=1):
             if float(item["rs_score"]) >= self.min_abs_score:
                 selections.append((item, "LONG", rank))
-        weak = list(reversed(ranked[-self.weakest_count :]))
-        for rank, item in enumerate(weak, start=1):
-            if float(item["rs_score"]) <= -self.min_abs_score:
-                selections.append((item, "SHORT", rank))
+        # Spot-only portfolio: do not open synthetic SHORT positions.
 
         candidates: list[GeneratedSignal] = []
         for item, direction, rank in selections:
@@ -189,6 +186,8 @@ class RelativeStrengthScanner(SimpleStrategyScanner):
         }
 
     def _build_candidate(self, item: dict[str, Any], direction: str, rank: int, universe_size: int) -> GeneratedSignal | None:
+        if direction != "LONG":
+            return None
         frame = item["asset_15m"]
         latest = frame.iloc[-1]
         entry = float(latest["close"])
@@ -206,7 +205,15 @@ class RelativeStrengthScanner(SimpleStrategyScanner):
         if target <= 0:
             return None
         economics = self._economics(direction, entry, stop, target)
-        if not bool(economics.get("tradable")) or float(economics["net_profit_tp1_eur"]) <= 0:
+        # Require a meaningful net reward/risk after fees, spread and slippage.
+        # A positive target in euros alone is not sufficient to justify a trade.
+        required_net_rr = max(1.20, float(self.min_net_rr))
+        required_net_profit = max(0.30, float(self.min_tp1_net_profit_eur))
+        if (
+            not bool(economics.get("tradable"))
+            or float(economics["net_profit_tp1_eur"]) < required_net_profit
+            or float(economics["net_rr"]) < required_net_rr
+        ):
             return None
         rs_score = float(item["rs_score"])
         confidence = min(100.0, 55.0 + abs(rs_score) * 12.0 + min(12.0, max(0.0, float(item["volume_ratio"]) - 0.7) * 10.0))
