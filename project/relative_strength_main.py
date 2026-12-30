@@ -54,10 +54,10 @@ def main() -> None:
 
     strongest = max(1, int(os.getenv("RS_STRONGEST_COUNT", "3")))
     weakest = max(1, int(os.getenv("RS_WEAKEST_COUNT", "3")))
-    max_per_cycle = max(1, int(os.getenv("RS_MAX_PER_CYCLE", "3")))
-    max_per_day = max(1, int(os.getenv("RS_MAX_PER_DAY", "12")))
-    max_open = max(1, int(os.getenv("RS_MAX_OPEN_POSITIONS", "4")))
-    max_pair_day = max(1, int(os.getenv("RS_MAX_PER_PAIR_DAY", "2")))
+    max_per_cycle = max(1, int(os.getenv("RS_MAX_PER_CYCLE", "1")))
+    max_per_day = max(1, int(os.getenv("RS_MAX_PER_DAY", "3")))
+    max_open = max(1, int(os.getenv("RS_MAX_OPEN_POSITIONS", "1")))
+    max_pair_day = max(1, int(os.getenv("RS_MAX_PER_PAIR_DAY", "1")))
     min_abs_score = float(os.getenv("RS_MIN_ABS_SCORE", "0.35"))
     volume_min = float(os.getenv("RS_VOLUME_RATIO_MIN", "0.70"))
     stop_atr = float(os.getenv("RS_STOP_ATR", "1.20"))
@@ -69,7 +69,7 @@ def main() -> None:
     logger.info("======================================")
     logger.info(
         "RELATIVE_STRENGTH_RUNTIME version=%s benchmark=BTC/USD context=1h trigger=15m "
-        "directions=LONG,SHORT strongest=%s weakest=%s max_per_day=%s max_open=%s "
+        "directions=LONG_ONLY strongest=%s max_per_day=%s max_open=%s "
         "paper=true trix=false startup_telegram=false scanner_reports=false",
         RUNTIME_VERSION, strongest, weakest, max_per_day, max_open,
     )
