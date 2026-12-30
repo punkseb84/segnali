@@ -421,9 +421,9 @@ class DailyCoinbaseBuySellRuntime(DailyCoinbaseRuntime):
 
         if not selected:
             self.send(
-                "⏸️ <b>SCANNER CRYPTO · 13:00</b>\\n"
-                f"Analizzate <b>{len(universe)} crypto</b>.\\n"
-                "Nessun setup BUY ha superato i filtri di edge storico netto.\\n"
+                "⏸️ <b>SCANNER CRYPTO · 13:00</b>\n"
+                f"Analizzate <b>{len(universe)} crypto</b>.\n"
+                "Nessun setup BUY ha superato i filtri di edge storico netto.\n"
                 f"Campione minimo per setup: {MIN_SETUP_HISTORY_TRADES} trade · "
                 f"Profit factor minimo: {MIN_SETUP_HISTORY_PROFIT_FACTOR:.2f}.\\n"
                 "Nessuna operazione PAPER aperta oggi."
