@@ -13,6 +13,7 @@ from datetime import datetime
 from html import escape
 import json
 import math
+import os
 from typing import Any
 
 import pandas as pd
@@ -27,6 +28,12 @@ from project.daily_coinbase_runtime import (
     UNIVERSE_SIZE,
     DailyCoinbaseRuntime,
 )
+
+# A setup is eligible only after its own historical PAPER results show a
+# positive net expectancy and profit factor on a minimum sample. This is a
+# conservative admission gate, not a guarantee of future profitability.
+MIN_SETUP_HISTORY_TRADES = max(10, int(os.getenv("MIN_SETUP_HISTORY_TRADES", "30")))
+MIN_SETUP_HISTORY_PROFIT_FACTOR = max(1.0, float(os.getenv("MIN_SETUP_HISTORY_PROFIT_FACTOR", "1.15")))
 
 
 @dataclass
@@ -304,6 +311,40 @@ class DailyCoinbaseBuySellRuntime(DailyCoinbaseRuntime):
             reason=reason,
         )
 
+    def _has_historical_spot_edge(self, setup: str, trade_date) -> tuple[bool, str]:
+        """Require a positive, fee-inclusive historical BUY edge for this setup.
+
+        Only strictly prior closed trades are considered, preventing same-day
+        outcomes from leaking into the decision. SELL is intentionally excluded:
+        this runtime models spot trading and must not simulate naked short sales.
+        """
+        rows = self.postgres.fetch_all(
+            """SELECT COUNT(*),
+                      COALESCE(SUM(net_pnl_eur) FILTER (WHERE net_pnl_eur > 0), 0),
+                      COALESCE(ABS(SUM(net_pnl_eur) FILTER (WHERE net_pnl_eur < 0)), 0),
+                      COALESCE(AVG(net_pnl_eur), 0)
+               FROM daily_coinbase.trades
+               WHERE direction = 'BUY'
+                 AND setup = %s
+                 AND status <> 'OPEN'
+                 AND net_pnl_eur IS NOT NULL
+                 AND trade_date < %s""",
+            (setup, trade_date),
+        )
+        count, gross_profit, gross_loss, expectancy = rows[0]
+        count = int(count or 0)
+        gross_profit = float(gross_profit or 0.0)
+        gross_loss = float(gross_loss or 0.0)
+        expectancy = float(expectancy or 0.0)
+        profit_factor = gross_profit / gross_loss if gross_loss > 0 else (float("inf") if gross_profit > 0 else 0.0)
+        if count < MIN_SETUP_HISTORY_TRADES:
+            return False, f"sample insuffisant {count}/{MIN_SETUP_HISTORY_TRADES}"
+        if expectancy <= 0:
+            return False, f"expectancy storica non positiva ({expectancy:+.4f} EUR)"
+        if profit_factor < MIN_SETUP_HISTORY_PROFIT_FACTOR:
+            return False, f"profit factor storico {profit_factor:.2f} < {MIN_SETUP_HISTORY_PROFIT_FACTOR:.2f}"
+        return True, f"edge storico BUY {setup}: n={count}, PF={profit_factor:.2f}, EV={expectancy:+.4f} EUR"
+
     def analyze_and_open_daily_batch(self, local_now: datetime) -> None:
         trade_date = local_now.date()
         if self.postgres.fetch_all(
@@ -341,10 +382,22 @@ class DailyCoinbaseBuySellRuntime(DailyCoinbaseRuntime):
             except Exception as exc:
                 self.logger.warning("DIRECTIONAL_SCORE_FAILED product=%s error=%s", pid, exc)
 
-        candidates.sort(key=lambda c: (c.score, c.net_rr), reverse=True)
-        selected = candidates[:SIGNAL_COUNT]
-        if len(selected) < SIGNAL_COUNT:
-            raise RuntimeError(f"INSUFFICIENT_DIRECTIONAL_SETUPS valid={len(selected)} required={SIGNAL_COUNT}")
+        # Spot-only admission: never turn bearish signals into synthetic naked shorts.
+        # Do not force a fixed number of trades; no-trade is a valid daily decision.
+        eligible: list[DirectionalCandidate] = []
+        for candidate in candidates:
+            if candidate.direction != "BUY":
+                continue
+            has_edge, edge_reason = self._has_historical_spot_edge(candidate.setup, trade_date)
+            if has_edge:
+                eligible.append(candidate)
+            else:
+                self.logger.info(
+                    "CANDIDATE_BLOCKED product=%s direction=%s setup=%s reason=%s",
+                    candidate.product_id, candidate.direction, candidate.setup, edge_reason,
+                )
+        eligible.sort(key=lambda c: (c.score, c.net_rr), reverse=True)
+        selected = eligible[:SIGNAL_COUNT]
 
         analysis_at = self._now_utc()
         self.postgres.execute(
@@ -366,8 +419,19 @@ class DailyCoinbaseBuySellRuntime(DailyCoinbaseRuntime):
                  TRADE_NOTIONAL_EUR, analysis_at),
             )
 
-        buys = sum(1 for c in selected if c.direction == "BUY")
-        sells = SIGNAL_COUNT - buys
+        if not selected:
+            self.send(
+                "⏸️ <b>SCANNER CRYPTO · 13:00</b>\n"
+                f"Analizzate <b>{len(universe)} crypto</b>.\n"
+                "Nessun setup BUY ha superato i filtri di edge storico netto.\n"
+                f"Campione minimo per setup: {MIN_SETUP_HISTORY_TRADES} trade · "
+                f"Profit factor minimo: {MIN_SETUP_HISTORY_PROFIT_FACTOR:.2f}.\\n"
+                "Nessuna operazione PAPER aperta oggi."
+            )
+            return
+
+        buys = len(selected)
+        sells = 0
         self.send(
             "📊 <b>SCANNER CRYPTO · 13:00</b>\n"
             f"Analizzate <b>{len(universe)} crypto</b> · timeframe 15m / 30m / 1h\n"
